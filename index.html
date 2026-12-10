@@ -164,7 +164,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
       <label for="curLoc">目前盤點地點</label>
       <input id="curLoc" placeholder="選填，例如 3F 業務部">
     </div>
-    <p class="hint">條碼放在框框中間、保持水平，距離約 10～20 公分。同一張標籤 4 秒內不會重複計算。</p>
+    <p class="hint">讓條碼橫放、大約占框框寬度的一半以上，距離約 15～25 公分。太近會對不到焦，畫面模糊就往後退一點。同一張標籤 4 秒內不會重複計算。</p>
   </section>
 
   <section class="verdict idle" id="verdict" aria-live="polite">
@@ -339,6 +339,85 @@ const recent = new Map(); // code -> last time seen, to ignore the same tag held
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", {willReadFrequently:true});
 
+/* Tolerant Code 39 reader: many scanlines, two thresholds, no quiet-zone requirement, votes across lines.
+   Built for worn asset labels where the bars run to the label edge. */
+const C39 = {"nnnwwnwnn":"0","wnnwnnnnw":"1","nnwwnnnnw":"2","wnwwnnnnn":"3","nnnwwnnnw":"4","wnnwwnnnn":"5","nnwwwnnnn":"6","nnnwnnwnw":"7","wnnwnnwnn":"8","nnwwnnwnn":"9",
+"wnnnnwnnw":"A","nnwnnwnnw":"B","wnwnnwnnn":"C","nnnnwwnnw":"D","wnnnwwnnn":"E","nnwnwwnnn":"F","nnnnnwwnw":"G","wnnnnwwnn":"H","nnwnnwwnn":"I","nnnnwwwnn":"J",
+"wnnnnnnww":"K","nnwnnnnww":"L","wnwnnnnwn":"M","nnnnwnnww":"N","wnnnwnnwn":"O","nnwnwnnwn":"P","nnnnnnwww":"Q","wnnnnnwwn":"R","nnwnnnwwn":"S","nnnnwnwwn":"T",
+"wwnnnnnnw":"U","nwwnnnnnw":"V","wwwnnnnnn":"W","nwnnwnnnw":"X","wwnnwnnnn":"Y","nwwnwnnnn":"Z","nwnnnnwnw":"-","wwnnnnwnn":".","nwwnnnwnn":" ","nwnnwnwnn":"*",
+"nwnwnwnnn":"$","nwnwnnnwn":"/","nwnnnwnwn":"+","nnnwnwnwn":"%"};
+function c39Char(r, i){
+  const g = r.slice(i, i+9);
+  const s = g.slice().sort((a,b)=>a-b);
+  if(s[6] < s[5]*1.5) return null;               // need 3 clearly wide elements
+  const t = (s[5]+s[6])/2;
+  const c = C39[g.map(x => x>t ? "w" : "n").join("")];
+  if(!c) return null;
+  if(i+9 < r.length && r[i+9] > s[8]*1.6) return c === "*" ? c : null; // inter-character gap should be narrow-ish
+  return c;
+}
+function c39Runs(r){
+  // r: widths, starting with a dark run
+  for(let i=0; i+9<=r.length; i+=2){
+    if(c39Char(r,i) !== "*") continue;
+    let s = "", j = i+10;
+    while(j+9 <= r.length){
+      const c = c39Char(r,j);
+      if(c === null) break;
+      if(c === "*"){ if(s.length >= 3) return s; break; }
+      s += c; j += 10;
+    }
+  }
+  return null;
+}
+function runsOf(bits, from, to){
+  const out = []; let x = from;
+  while(x < to && !bits[x]) x++;                 // start on a dark run
+  let c = 1, n = 0;
+  for(; x < to; x++){ if(bits[x] === c) n++; else { out.push(n); c = bits[x]; n = 1; } }
+  if(c === 1) out.push(n);
+  return out;
+}
+function decodeC39(gray, w, h){
+  const votes = new Map();
+  const line = new Float32Array(w), bits = new Uint8Array(w), integ = new Float64Array(w+1);
+  const ROWS = 48, win = Math.max(15, Math.round(w/14));
+  const SLOPES = [0, 0.07, -0.07, 0.14, -0.14];  // about 0°, ±4°, ±8°
+  for(const sl of SLOPES) for(let k=0; k<ROWS; k++){
+    const y0 = h*(0.05 + 0.9*k/(ROWS-1));
+    for(let x=0; x<w; x++){ const yc = Math.round(y0 + (x - w/2)*sl); let s=0; for(let d=-1; d<=1; d++){ const yy = Math.min(h-1, Math.max(0, yc+d)); s += gray[yy*w+x]; } line[x] = s/3; }
+    const sorted = Array.from(line).sort((a,b)=>a-b);
+    const lo = sorted[Math.floor(w*0.08)], hi = sorted[Math.floor(w*0.92)];
+    if(hi - lo < 30) continue;                   // no contrast on this line
+    integ[0] = 0; for(let x=0; x<w; x++) integ[x+1] = integ[x] + line[x];
+    for(let mode=0; mode<2; mode++){
+      const g = (lo+hi)/2;
+      for(let x=0; x<w; x++){
+        let t = g;
+        if(mode === 1){ const a = Math.max(0, x-win), b = Math.min(w, x+win+1); t = Math.min(g + (hi-lo)*0.15, (integ[b]-integ[a])/(b-a)); }
+        bits[x] = line[x] < t ? 1 : 0;
+      }
+      const r = runsOf(bits, 0, w);
+      let s = c39Runs(r);
+      if(!s){ const rev = runsOf(bits.slice().reverse(), 0, w); s = c39Runs(rev); }
+      if(s) votes.set(s, (votes.get(s)||0) + 1);
+    }
+  }
+  if(!votes.size) return null;
+  // A read that matches the ERP list wins outright.
+  let hit = null, hn = 0;
+  votes.forEach((n,s) => { if(index.has(keyOf(s)) && n > hn){ hit = s; hn = n; } });
+  if(hit) return hit;
+  // Otherwise drop partial reads (contained in a longer read) and require agreement from 3+ lines.
+  let best = null, bn = 0;
+  votes.forEach((n,s) => {
+    for(const o of votes.keys()) if(o !== s && o.length > s.length && o.includes(s)) return;
+    if(n > bn){ best = s; bn = n; }
+  });
+  return bn >= 3 ? best : null;
+}
+window.__decodeC39 = decodeC39;
+
 function zx(){
   if(zxReader || !window.ZXing) return zxReader;
   const Z = window.ZXing, hints = new Map(), F = Z.BarcodeFormat;
@@ -365,13 +444,21 @@ function grabFrame(){
   const visW = box.width/scale, visH = box.height/scale;
   const offX = (vw - visW)/2, offY = (vh - visH)/2;
   const sx = offX + visW*0.05, sw = visW*0.90, sy = offY + visH*0.18, sh = visH*0.64;
-  const outW = Math.min(1000, Math.round(sw)), outH = Math.round(sh * outW / sw);
+  const outW = Math.min(1280, Math.round(sw)), outH = Math.round(sh * outW / sw);
   canvas.width = outW; canvas.height = outH;
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
   return true;
 }
+let frameNo = 0;
+function grayOf(){
+  const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data, n = canvas.width*canvas.height, g = new Uint8ClampedArray(n);
+  for(let i=0, j=0; i<n; i++, j+=4) g[i] = (d[j]*77 + d[j+1]*150 + d[j+2]*29) >> 8;
+  return g;
+}
 async function readFrame(){
   if(!grabFrame()) return null;
+  try{ const s = decodeC39(grayOf(), canvas.width, canvas.height); if(s) return s; }catch(e){}
+  if(++frameNo % 2) return null;                 // other formats on every second frame
   if(detector){
     try{ const r = await detector.detect(canvas); if(r && r.length){ const hit = r.find(x => index.has(keyOf(x.rawValue))) || r[0]; return hit.rawValue; } }catch(e){}
     return null;
