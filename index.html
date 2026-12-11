@@ -59,6 +59,7 @@ h1{font-size:19px;font-weight:900;margin:0;letter-spacing:.02em}
 .cam-off p{margin:0;font-size:13.5px;color:#a9bcc2;max-width:30ch}
 .start{display:flex;align-items:center;gap:10px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-fg);font-size:18px;font-weight:700;padding:14px 26px;letter-spacing:.04em}
 .start svg{width:24px;height:24px}
+.ocr-badge{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;font-weight:700;border-radius:99px;padding:4px 10px}
 .cam-tools{position:absolute;right:8px;bottom:8px;display:flex;gap:8px}
 .cam-tools button{border:0;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;font-weight:700;padding:7px 12px}
 .cam-tools button[aria-pressed="true"]{background:#f4d35e;color:#1b1a12}
@@ -177,6 +178,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
         </button>
         <p id="camMsg">開啟後鏡頭對準標籤條碼，讀到就會自動比對，不用按快門。</p>
       </div>
+      <span class="ocr-badge" id="ocrBadge" hidden></span>
       <div class="cam-tools" id="camTools" hidden>
         <button type="button" id="torchBtn" aria-pressed="false" hidden>手電筒</button>
         <button type="button" id="stopCam">關閉相機</button>
@@ -278,6 +280,7 @@ function reindex(){
   S.items.forEach((it,i) => { const k = keyOf(it.id); if(k && !index.has(k)) index.set(k,i); const l = looseOf(it.id); if(l && !loose.has(l)) loose.set(l,i); });
   const fill = (id, vals) => { const dl = $(id); if(!dl) return; dl.replaceChildren(); Array.from(new Set(vals.filter(Boolean))).sort().slice(0,500).forEach(v => { const o = document.createElement("option"); o.value = v; dl.append(o); }); };
   fill("dlLoc", S.items.map(it => it.loc)); fill("dlKeeper", S.items.map(it => it.keeper));
+  if(typeof rebuildFold === "function") rebuildFold();
 }
 const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; };
@@ -322,7 +325,7 @@ function head(kind, title){
 function btn(label, cls, fn){ const b = el("button", cls, label); b.type = "button"; b.addEventListener("click", fn); return b; }
 function closeCard(msg, kind){ card = null; $("cam").classList.remove("held"); idle(msg || "繼續掃描下一個", null, kind); }
 
-function check(rawCode){
+function check(rawCode, src){
   const code = String(rawCode||"").trim();
   if(!code) return;
   const k = keyOf(code);
@@ -336,7 +339,7 @@ function check(rawCode){
   const curLoc = (S.curLoc||"").trim();
   let locHint = "";
   if(!prev && curLoc && it.loc && locKey(curLoc) !== locKey(it.loc)){ draft.newLoc = curLoc; draft.openLoc = true; locHint = "你填的盤點地點「"+curLoc+"」和帳上不同，已先帶入新所在地。地點沒變的話，按「變更所在地」取消。"; }
-  card = {kind:"item", it, ik, code, prev, draft, fuzzy, locHint};
+  card = {kind:"item", it, ik, code, prev, draft, fuzzy, locHint, src};
   beep(prev ? "warn" : "ok");
   drawItem();
 }
@@ -349,7 +352,8 @@ function drawItem(){
   const dl = el("dl","v-body");
   [["名稱",it.name],["所在地點",it.loc],["保管人",it.keeper],["使用部門",it.dept]].forEach(([k,val]) => { if(val) dl.append(el("dt",null,k), el("dd",null,val)); });
   v.append(dl);
-  if(fuzzy) v.append(el("p","v-note","讀到的是「"+code+"」，與帳上編號格式略有不同，已視為同一筆。"));
+  if(card.src === "text") v.append(el("p","v-note","這筆是從標籤上印的文字讀到的，請看一下編號是否和標籤相同。"));
+  else if(fuzzy) v.append(el("p","v-note","讀到的是「"+code+"」，與帳上編號格式略有不同，已視為同一筆。"));
   if(locHint && draft.openLoc) v.append(el("p","v-note",locHint));
 
   const acts = el("div","acts");
@@ -459,14 +463,16 @@ function runsOf(bits, from, to){
 }
 function decodeC39(gray, w, h){
   const votes = new Map();
-  const line = new Float32Array(w), bits = new Uint8Array(w), integ = new Float64Array(w+1);
+  const line = new Float32Array(w), bits = new Uint8Array(w), integ = new Float64Array(w+1), hist = new Uint32Array(256);
   const ROWS = 48, win = Math.max(15, Math.round(w/14));
   const SLOPES = [0, 0.07, -0.07, 0.14, -0.14];  // about 0°, ±4°, ±8°
   for(const sl of SLOPES) for(let k=0; k<ROWS; k++){
     const y0 = h*(0.05 + 0.9*k/(ROWS-1));
     for(let x=0; x<w; x++){ const yc = Math.round(y0 + (x - w/2)*sl); let s=0; for(let d=-1; d<=1; d++){ const yy = Math.min(h-1, Math.max(0, yc+d)); s += gray[yy*w+x]; } line[x] = s/3; }
-    const sorted = Array.from(line).sort((a,b)=>a-b);
-    const lo = sorted[Math.floor(w*0.08)], hi = sorted[Math.floor(w*0.92)];
+    hist.fill(0); for(let x=0; x<w; x++) hist[line[x]|0]++;
+    let lo = 0, hi = 255, acc = 0;
+    for(let v=0; v<256; v++){ acc += hist[v]; if(acc >= w*0.08){ lo = v; break; } }
+    acc = 0; for(let v=255; v>=0; v--){ acc += hist[v]; if(acc >= w*0.08){ hi = v; break; } }
     if(hi - lo < 30) continue;                   // no contrast on this line
     integ[0] = 0; for(let x=0; x<w; x++) integ[x+1] = integ[x] + line[x];
     for(let mode=0; mode<2; mode++){
@@ -555,16 +561,82 @@ async function loop(){
     busy = true;
     const code = await readFrame();
     busy = false;
-    if(code && !card){
-      const k = keyOf(code), now = Date.now(), last = recent.get(k);
-      if(!last || now - last > 4000){
-        check(code);
-        pauseUntil = now + 900;
-      }
-      recent.set(k, now);
-    }
+    if(code) onRead(code, "barcode");
   }
   setTimeout(loop, detector ? 90 : 140);
+}
+function onRead(code, src){
+  if(card || !running) return;
+  const k = keyOf(code), now = Date.now(), last = recent.get(k);
+  recent.set(k, now);
+  if(last && now - last <= 4000) return;
+  check(code, src);
+  pauseUntil = now + 900;
+}
+
+/* ---------- printed-text reading (OCR), runs beside the barcode reader ---------- */
+// Characters OCR mixes up are folded together on both sides, so G1-56A1-0108 read as "61-S6A1-O1O8" still matches.
+const CONFUSE = {O:"0",Q:"0",D:"0",I:"1",L:"1",T:"1",J:"1",Z:"2",S:"5",B:"8",G:"6"};
+const foldOf = s => alnum(s).replace(/[OQDILTJZSBG]/g, c => CONFUSE[c]);
+let foldIndex = new Map();      // folded id -> item index, or -1 when two ids fold to the same text
+function rebuildFold(){
+  foldIndex = new Map();
+  S.items.forEach((it,i) => { const f = foldOf(it.id); if(f.length < 5) return; foldIndex.set(f, foldIndex.has(f) ? -1 : i); });
+}
+function matchText(text){
+  let best = null, bestLen = 0, tie = false;
+  String(text).split(/\n+/).forEach(lineTxt => {
+    const f = foldOf(lineTxt); if(f.length < 5) return;
+    foldIndex.forEach((i, key) => {
+      if(i < 0 || key.length < bestLen || f.indexOf(key) < 0) return;
+      if(key.length > bestLen){ best = i; bestLen = key.length; tie = false; }
+      else if(i !== best) tie = true;
+    });
+  });
+  return best !== null && !tie ? S.items[best].id : null;
+}
+let ocr = null, ocrState = "off", ocrBusy = false;
+const ocrCanvas = document.createElement("canvas"), ocrCtx = ocrCanvas.getContext("2d", {willReadFrequently:true});
+function setOcrBadge(){
+  const b = $("ocrBadge"); if(!b) return;
+  b.hidden = !running;
+  b.textContent = ocrState === "ready" ? "條碼＋文字" : ocrState === "loading" ? "文字辨識載入中…" : ocrState === "nolist" ? "條碼（載入清單後可讀文字）" : "只讀條碼";
+}
+function loadScript(src){ return new Promise((res, rej) => { const sc = document.createElement("script"); sc.src = src; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); }); }
+async function startOcr(){
+  if(ocr || ocrState === "loading") return;
+  ocrState = "loading"; setOcrBadge();
+  try{
+    if(!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+    const w = await Tesseract.createWorker("eng", 1);
+    await w.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", tessedit_pageseg_mode:"11"});
+    ocr = w; ocrState = "ready";
+  }catch(e){ ocrState = "failed"; }
+  setOcrBadge();
+  ocrLoop();
+}
+async function ocrLoop(){
+  if(!running || !ocr) return;
+  if(!S.items.length){ ocrState = "nolist"; setOcrBadge(); setTimeout(ocrLoop, 1000); return; }
+  if(ocrState === "nolist"){ ocrState = "ready"; setOcrBadge(); }
+  if(!ocrBusy && !card && Date.now() >= pauseUntil && video.readyState >= 2 && video.videoWidth){
+    ocrBusy = true;
+    try{
+      // same viewfinder crop as the barcode reader, a little taller so the printed number under the bars is included
+      const vw = video.videoWidth, vh = video.videoHeight, box = video.getBoundingClientRect();
+      const sc = Math.max(box.width/vw, box.height/vh), visW = box.width/sc, visH = box.height/sc;
+      const sx = (vw-visW)/2 + visW*0.05, sw = visW*0.90, sy = (vh-visH)/2 + visH*0.12, sh = visH*0.76;
+      const outW = Math.min(1000, Math.round(sw)), outH = Math.round(sh*outW/sw);
+      ocrCanvas.width = outW; ocrCanvas.height = outH;
+      ocrCtx.filter = "grayscale(1) contrast(1.4)";
+      ocrCtx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+      const r = await ocr.recognize(ocrCanvas);
+      const id = r && r.data ? matchText(r.data.text || "") : null;
+      if(id) onRead(id, "text");
+    }catch(e){}
+    ocrBusy = false;
+  }
+  setTimeout(ocrLoop, 120);
 }
 async function startCam(){
   const msg = $("camMsg");
@@ -594,10 +666,10 @@ async function startCam(){
     $("torchBtn").hidden = !caps.torch;
     if(caps.focusMode && caps.focusMode.includes("continuous")) track.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
   }catch(e){}
-  running = true; loop();
+  running = true; loop(); setOcrBadge(); if(ocr){ ocrLoop(); } else startOcr();
 }
 function stopCam(){
-  running = false;
+  running = false; setOcrBadge();
   if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
   video.srcObject = null; video.hidden = true; $("finder").hidden = true; $("camOff").hidden = false; $("camTools").hidden = true;
   $("torchBtn").setAttribute("aria-pressed","false");
