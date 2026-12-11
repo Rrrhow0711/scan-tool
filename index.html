@@ -65,6 +65,18 @@ h1{font-size:19px;font-weight:900;margin:0;letter-spacing:.02em}
 .manual{display:flex;gap:8px}
 .manual input{flex:1;min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:11px 12px;font-family:var(--f-mono);font-size:16px}
 .manual button{border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:10px;padding:0 16px;font-weight:700;white-space:nowrap}
+.manual #numPad{padding:0 10px;font-family:var(--f-mono);font-size:13px;border-color:var(--line);color:var(--muted)}
+.manual #numPad[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.suggest{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.sg-head{margin:0;padding:7px 12px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line)}
+.suggest ul{list-style:none;margin:0;padding:0;max-height:300px;overflow-y:auto}
+.suggest li button{display:grid;grid-template-columns:1fr auto;gap:1px 10px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--sunk);background:var(--surface);padding:10px 12px}
+.suggest li:last-child button{border-bottom:0}
+.suggest li button:active{background:var(--sunk)}
+.suggest .id{font-family:var(--f-mono);font-weight:600;font-size:15.5px;word-break:break-all;min-width:0}
+.suggest .id mark{background:var(--tag);color:#1b1a12;border-radius:2px;padding:0 1px}
+.suggest .meta{grid-column:1/-1;font-size:12.5px;color:var(--muted);min-width:0;word-break:break-word}
+.suggest .st{font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;align-self:start}
 .locrow{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted)}
 .locrow input{flex:1;min-width:0;border:0;border-bottom:1px dashed var(--line);background:transparent;padding:4px 2px;font-size:16px;color:var(--fg)}
 .hint{font-size:12.5px;color:var(--muted);margin:0}
@@ -157,9 +169,14 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
       </div>
     </div>
     <form class="manual" id="manualForm" autocomplete="off">
-      <input id="manualIn" inputmode="text" enterkeyhint="go" placeholder="手動輸入，或用藍牙掃碼槍" aria-label="資產編號">
+      <input id="manualIn" inputmode="text" enterkeyhint="go" placeholder="輸入編號，例如末四碼 1234" aria-label="資產編號" aria-controls="suggest">
+      <button type="button" id="numPad" aria-pressed="false" title="切換數字鍵盤">123</button>
       <button type="submit">比對</button>
     </form>
+    <div class="suggest" id="suggestBox" hidden>
+      <p class="sg-head" id="sgHead"></p>
+      <ul id="suggest" role="listbox" aria-label="符合的資產"></ul>
+    </div>
     <div class="locrow">
       <label for="curLoc">目前盤點地點</label>
       <input id="curLoc" placeholder="選填，例如 3F 業務部">
@@ -532,7 +549,70 @@ $("torchBtn").addEventListener("click", async e => {
 });
 document.addEventListener("visibilitychange", () => { if(document.hidden && running){ stopCam(); $("camMsg").textContent = "切換到其他畫面時相機會自動關閉，按上方按鈕繼續掃描。"; } });
 
-$("manualForm").addEventListener("submit", e => { e.preventDefault(); const v = $("manualIn").value; $("manualIn").value = ""; check(v); $("manualIn").focus(); });
+/* ---------- manual entry with pick list ---------- */
+const alnum = s => keyOf(s).replace(/[^0-9A-Z一-鿿]/g,"");
+function findMatches(q){
+  const qa = alnum(q); if(!qa) return [];
+  const qk = keyOf(q);
+  // First match the id as written (dashes kept), so 1234 doesn't hit ...C1-2345; fall back to ignoring dashes.
+  const collect = (norm, needle) => {
+    const out = [];
+    S.items.forEach(it => { const a = norm(it.id); if(a.indexOf(needle) < 0) return; out.push({it, rank: a === needle ? 0 : a.endsWith(needle) ? 1 : 2}); });
+    return out;
+  };
+  let out = collect(keyOf, qk);
+  if(!out.length) out = collect(alnum, qa);
+  out.sort((x,y) => x.rank - y.rank || keyOf(x.it.id).localeCompare(keyOf(y.it.id)));
+  return out.map(x => x.it);
+}
+function highlight(id, q){
+  // mark the typed characters inside the id, ignoring dashes and spaces
+  const qa = alnum(q), span = el("span","id");
+  const chars = Array.from(id), map = [];
+  let a = ""; chars.forEach((c,i) => { const k = alnum(c); if(k){ a += k; for(let j=0;j<k.length;j++) map.push(i); } });
+  const p = a.lastIndexOf(qa);
+  if(!qa || p < 0){ span.textContent = id; return span; }
+  const from = map[p], to = map[p+qa.length-1];
+  span.append(document.createTextNode(chars.slice(0,from).join("")), el("mark",null,chars.slice(from,to+1).join("")), document.createTextNode(chars.slice(to+1).join("")));
+  return span;
+}
+function closeSuggest(){ $("suggestBox").hidden = true; $("suggest").replaceChildren(); }
+function pick(it){ $("manualIn").value = ""; closeSuggest(); check(it.id); try{ $("verdict").scrollIntoView({block:"nearest", behavior:"smooth"}); }catch(e){} }
+function showSuggest(q, force){
+  const box = $("suggestBox"), ul = $("suggest");
+  if(!S.items.length || (!force && alnum(q).length < 2)){ closeSuggest(); return []; }
+  const m = findMatches(q);
+  ul.replaceChildren();
+  if(!m.length){ $("sgHead").textContent = "清單裡沒有含「"+q.trim()+"」的編號，按「比對」會記為帳外"; box.hidden = false; return m; }
+  $("sgHead").textContent = m.length > 50 ? "有 "+m.length+" 筆符合，顯示前 50 筆，多打幾碼可以縮小範圍" : "有 "+m.length+" 筆符合，點選要盤的那一筆";
+  m.slice(0,50).forEach(it => {
+    const st = statusOf(it), li = el("li"), b = el("button"); b.type = "button"; b.setAttribute("role","option");
+    const chip = st==="todo" ? el("span","st none","未盤") : st==="issue" ? el("span","st warn","地點不符") : el("span","st ok","已盤");
+    b.append(highlight(it.id, q), chip, el("span","meta",[it.name, it.loc, it.keeper].filter(Boolean).join("・")));
+    b.addEventListener("click", () => pick(it));
+    li.append(b); ul.append(li);
+  });
+  box.hidden = false;
+  return m;
+}
+$("manualIn").addEventListener("input", e => showSuggest(e.target.value, false));
+$("manualForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("manualIn").value.trim(); if(!v) return;
+  if(index.has(keyOf(v)) || !S.items.length){ $("manualIn").value = ""; closeSuggest(); check(v); return; }  // exact id or scanner input
+  const m = findMatches(v);
+  if(m.length === 1){ pick(m[0]); return; }
+  if(m.length > 1){ showSuggest(v, true); return; }                       // several candidates: let the user choose
+  $("manualIn").value = ""; closeSuggest(); check(v);                    // nothing similar: record as off-book
+});
+$("numPad").addEventListener("click", e => {
+  const b = e.currentTarget, on = b.getAttribute("aria-pressed") !== "true", inp = $("manualIn");
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  inp.setAttribute("inputmode", on ? "numeric" : "text");
+  try{ localStorage.setItem(KEY+"-numpad", on ? "1" : "0"); }catch(err){}
+  inp.blur(); inp.focus();
+});
+try{ if(localStorage.getItem(KEY+"-numpad") === "1"){ $("numPad").setAttribute("aria-pressed","true"); $("manualIn").setAttribute("inputmode","numeric"); } }catch(e){}
 $("curLoc").addEventListener("input", e => { S.curLoc = e.target.value; save(); });
 
 /* ---------- lists ---------- */
