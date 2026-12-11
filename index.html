@@ -194,6 +194,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
           <label for="colName">名稱</label><select id="colName"></select>
           <label for="colLoc">存放地點</label><select id="colLoc"></select>
           <label for="colKeeper">保管人</label><select id="colKeeper"></select>
+          <label for="colDept">使用部門</label><select id="colDept"></select>
         </div>
         <div class="btnrow" style="margin-top:12px">
           <button type="button" class="btn primary" id="applyMap">使用這份清單</button>
@@ -275,7 +276,7 @@ function showVerdict(kind, title, code, it, notes, actions){
   const chipRow = el("div"); chipRow.append(el("span","tagchip",code)); v.append(chipRow);
   if(it){
     const dl = el("dl","v-body");
-    [["名稱",it.name],["帳上地點",it.loc],["保管人",it.keeper]].forEach(([k,val]) => { if(val){ dl.append(el("dt",null,k), el("dd",null,val)); } });
+    [["名稱",it.name],["帳上地點",it.loc],["保管人",it.keeper],["使用部門",it.dept]].forEach(([k,val]) => { if(val){ dl.append(el("dt",null,k), el("dd",null,val)); } });
     v.append(dl);
   }
   (notes||[]).forEach(n => v.append(el("p","v-note",n)));
@@ -551,7 +552,7 @@ function render(){
   if(tab==="extra") list = S.extras.map(x => ({id:x.id, meta:"盤到時間 "+hhmm(x.t)+(x.loc?"・"+x.loc:""), st:["bad","帳外"]}));
   else list = groups[tab].map(it => {
     const sc = S.scans[keyOf(it.id)];
-    const parts = [it.name, it.loc, it.keeper].filter(Boolean);
+    const parts = [it.name, it.loc, it.keeper, it.dept].filter(Boolean);
     if(tab==="issue") parts.push("現場："+(sc.loc||"—"));
     if(sc) parts.push(hhmm(sc.t));
     return {id:it.id, meta:parts.join("・"), st: tab==="todo"?["none","未盤"]: tab==="issue"?["warn","地點不符"]:["ok","已盤"]};
@@ -573,7 +574,13 @@ function decodeText(buf){
   try{ return new TextDecoder("utf-8",{fatal:true}).decode(buf).replace(/^﻿/,""); }
   catch(e){ try{ return new TextDecoder("big5").decode(buf); }catch(e2){ return new TextDecoder().decode(buf); } }
 }
-function guess(headers, words){ return headers.findIndex(h => words.some(w => String(h).toUpperCase().includes(w))); }
+function guess(headers, words, avoid){
+  const H = headers.map(h => String(h).trim().toUpperCase());
+  const ok = h => !(avoid||[]).some(a => h.includes(a));
+  for(const w of words){ const i = H.findIndex(h => h === w && ok(h)); if(i >= 0) return i; }   // exact header first
+  for(const w of words){ const i = H.findIndex(h => h.includes(w) && ok(h)); if(i >= 0) return i; }
+  return -1;
+}
 function fillSelect(sel, headers, idx, optional){
   sel.replaceChildren();
   if(optional){ const o = el("option",null,"（不使用）"); o.value="-1"; sel.append(o); }
@@ -594,21 +601,22 @@ $("erpFile").addEventListener("change", async e => {
     if(rows.length < 2) throw new Error("這個檔案沒有資料列。請確認第一列是欄位名稱，下面是資產資料。");
     const headers = rows[0].map(h => String(h).trim());
     pending = {rows: rows.slice(1), headers, name:f.name};
-    let gi = guess(headers,["資產編號","財產編號","資產代號","財產代號","編號","代號","ASSET","NO","ID","CODE"]); if(gi<0) gi = 0;
+    let gi = guess(headers,["固定資產","資產編號","財產編號","資產代號","財產代號","固定資產編號","編號","代號","ASSET","NO","ID","CODE"],["名稱","日期","地點","部門","保管"]); if(gi<0) gi = 0;
     fillSelect($("colId"), headers, gi, false);
     fillSelect($("colName"), headers, guess(headers,["名稱","品名","NAME","DESC"]), true);
     fillSelect($("colLoc"), headers, guess(headers,["地點","位置","存放","放置","LOCATION","LOC"]), true);
-    fillSelect($("colKeeper"), headers, guess(headers,["保管","使用人","KEEPER","CUSTODIAN","OWNER"]), true);
+    fillSelect($("colKeeper"), headers, guess(headers,["財產保管人","保管人","保管","使用人","KEEPER","CUSTODIAN","OWNER"]), true);
+    fillSelect($("colDept"), headers, guess(headers,["使用部門","部門","DEPT","DEPARTMENT"]), true);
     $("mapBox").hidden = false;
     msg.textContent = "「"+f.name+"」共 "+pending.rows.length+" 列。請確認下面的欄位對應，再按「使用這份清單」。";
   }catch(err){ msg.className="msg err"; msg.textContent = (err && err.message) || "無法讀取這個檔案，請改存成 .xlsx 或 .csv 再試。"; }
 });
 $("applyMap").addEventListener("click", () => {
   if(!pending) return;
-  const ci = +$("colId").value, cn = +$("colName").value, cl = +$("colLoc").value, ck = +$("colKeeper").value;
+  const ci = +$("colId").value, cn = +$("colName").value, cl = +$("colLoc").value, ck = +$("colKeeper").value, cd = +$("colDept").value;
   const get = (r,i) => i>=0 ? String(r[i] == null ? "" : r[i]).trim() : "";
   const items = [], seen = new Set(); let dup = 0;
-  pending.rows.forEach(r => { const id = get(r,ci); if(!id) return; const k = keyOf(id); if(seen.has(k)){ dup++; return; } seen.add(k); items.push({id, name:get(r,cn), loc:get(r,cl), keeper:get(r,ck)}); });
+  pending.rows.forEach(r => { const id = get(r,ci); if(!id) return; const k = keyOf(id); if(seen.has(k)){ dup++; return; } seen.add(k); items.push({id, name:get(r,cn), loc:get(r,cl), keeper:get(r,ck), dept:get(r,cd)}); });
   if(!items.length){ $("fileMsg").className="msg err"; $("fileMsg").textContent = "選的「資產編號」欄是空的，請改選另一欄。"; return; }
   const hadScans = Object.keys(S.scans).length + S.extras.length;
   S = {items, scans:{}, extras:[], curLoc:S.curLoc, source:pending.name};
@@ -621,9 +629,9 @@ $("goSetup").addEventListener("click", () => { $("setup").open = true; $("setup"
 /* ---------- export ---------- */
 function resultRows(){
   const ts = t => { const d = new Date(t); return d.getFullYear()+"/"+(d.getMonth()+1)+"/"+d.getDate()+" "+hhmm(t); };
-  const out = [["資產編號","名稱","帳上地點","保管人","盤點結果","現場地點","盤點時間"]];
-  S.items.forEach(it => { const st = statusOf(it), sc = S.scans[keyOf(it.id)]; out.push([it.id,it.name,it.loc,it.keeper, st==="todo"?"未盤到":st==="issue"?"地點不符":"相符", sc?sc.loc:"", sc?ts(sc.t):""]); });
-  S.extras.forEach(x => out.push([x.id,"","","","帳外（ERP 無此筆）",x.loc,ts(x.t)]));
+  const out = [["固定資產","固定資產名稱","所在地點","財產保管人","使用部門","盤點結果","現場地點","盤點時間"]];
+  S.items.forEach(it => { const st = statusOf(it), sc = S.scans[keyOf(it.id)]; out.push([it.id,it.name,it.loc,it.keeper,it.dept||"", st==="todo"?"未盤到":st==="issue"?"地點不符":"相符", sc?sc.loc:"", sc?ts(sc.t):""]); });
+  S.extras.forEach(x => out.push([x.id,"","","","","帳外（ERP 無此筆）",x.loc,ts(x.t)]));
   return out;
 }
 function resultCSV(){
