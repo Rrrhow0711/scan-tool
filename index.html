@@ -96,6 +96,20 @@ h1{font-size:19px;font-weight:900;margin:0;letter-spacing:.02em}
 .v-body dt{color:var(--muted)} .v-body dd{margin:0;min-width:0;word-break:break-word}
 .v-note{font-size:13.5px;margin:0}
 .v-actions{display:flex;gap:8px;flex-wrap:wrap}
+.acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.act{border:1.5px solid var(--line);background:var(--surface);color:var(--fg);border-radius:10px;padding:10px 4px;font-weight:700;font-size:14px}
+.act[aria-pressed="true"]{background:var(--warn);border-color:var(--warn);color:var(--surface)}
+.edit{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.edit input{border:1.5px solid var(--warn);background:var(--surface);border-radius:9px;padding:10px 12px;font-size:16px;color:var(--fg);width:100%;min-width:0}
+.v-main{display:flex;gap:8px}
+.done-btn{flex:1;border:0;border-radius:12px;background:var(--accent);color:var(--accent-fg);font-size:18px;font-weight:900;padding:14px 10px;letter-spacing:.06em}
+.ghost{border:1.5px solid var(--line);background:transparent;color:var(--muted);border-radius:12px;padding:0 18px;font-weight:700}
+.linkish{align-self:flex-start;border:0;background:none;color:var(--bad);font-size:13px;text-decoration:underline;padding:2px 0}
+.verdict.idle-ok .v-head{color:var(--ok)} .verdict.idle-bad .v-head{color:var(--bad)}
+.cam.held .finder{border-color:rgba(255,255,255,.35)} .cam.held .finder::after{display:none}
+ul.rows button.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;text-align:left;border:0;background:none;padding:9px 14px;border-bottom:1px solid var(--sunk)}
+ul.rows button.row:active{background:var(--sunk)}
+ul.rows .chg{grid-column:1/-1;font-size:12.5px;color:var(--warn);font-weight:700}
 .v-actions button{border:1px solid currentColor;background:transparent;border-radius:8px;padding:5px 12px;font-size:13.5px;color:var(--muted)}
 
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -106,7 +120,7 @@ h1{font-size:19px;font-weight:900;margin:0;letter-spacing:.02em}
 .listtools{padding:10px 12px;border-bottom:1px solid var(--line)}
 .listtools input{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font-size:16px}
 ul.rows{list-style:none;margin:0;padding:0;max-height:420px;overflow-y:auto}
-ul.rows li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:9px 14px;border-bottom:1px solid var(--sunk)}
+ul.rows li{display:block}
 ul.rows .id{font-family:var(--f-mono);font-weight:600;word-break:break-all;min-width:0}
 ul.rows .meta{grid-column:1/-1;font-size:12.5px;color:var(--muted);min-width:0;word-break:break-word}
 ul.rows .st{font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;align-self:start}
@@ -168,6 +182,10 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
         <button type="button" id="stopCam">關閉相機</button>
       </div>
     </div>
+    <section class="verdict idle" id="verdict" aria-live="polite">
+      <div class="v-head">還沒掃描</div>
+      <p class="v-note">掃到條碼或輸入編號後，這裡會顯示資產資料，確認後按「盤點完成」。</p>
+    </section>
     <form class="manual" id="manualForm" autocomplete="off">
       <input id="manualIn" inputmode="text" enterkeyhint="go" placeholder="輸入編號，例如末四碼 1234" aria-label="資產編號" aria-controls="suggest">
       <button type="button" id="numPad" aria-pressed="false" title="切換數字鍵盤">123</button>
@@ -181,18 +199,14 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
       <label for="curLoc">目前盤點地點</label>
       <input id="curLoc" placeholder="選填，例如 3F 業務部">
     </div>
-    <p class="hint">讓條碼橫放、大約占框框寬度的一半以上，距離約 15～25 公分。太近會對不到焦，畫面模糊就往後退一點。同一張標籤 4 秒內不會重複計算。</p>
+    <p class="hint">讓條碼橫放、大約占框框寬度的一半以上，距離約 15～25 公分。太近會對不到焦，畫面模糊就往後退一點。掃到後會暫停讀取，按「盤點完成」或「取消」才會繼續掃下一個。</p>
   </section>
 
-  <section class="verdict idle" id="verdict" aria-live="polite">
-    <div class="v-head">還沒掃描</div>
-    <p class="v-note">對準資產標籤的條碼，這裡會馬上顯示 ERP 帳上有沒有這筆。</p>
-  </section>
 
   <section class="panel" aria-label="盤點清單">
     <div class="tabs" role="tablist" id="tabs">
       <button type="button" role="tab" data-tab="todo" aria-selected="true">未盤<span class="n" id="nTodo">0</span></button>
-      <button type="button" role="tab" data-tab="issue" aria-selected="false">異常<span class="n" id="nIssue">0</span></button>
+      <button type="button" role="tab" data-tab="issue" aria-selected="false">異動<span class="n" id="nIssue">0</span></button>
       <button type="button" role="tab" data-tab="extra" aria-selected="false">帳外<span class="n" id="nExtra">0</span></button>
       <button type="button" role="tab" data-tab="done" aria-selected="false">已盤<span class="n" id="nDone">0</span></button>
     </div>
@@ -239,6 +253,8 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
   </details>
 </div>
 
+<datalist id="dlLoc"></datalist><datalist id="dlKeeper"></datalist>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
@@ -260,6 +276,8 @@ function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ $
 function reindex(){
   index = new Map(); loose = new Map();
   S.items.forEach((it,i) => { const k = keyOf(it.id); if(k && !index.has(k)) index.set(k,i); const l = looseOf(it.id); if(l && !loose.has(l)) loose.set(l,i); });
+  const fill = (id, vals) => { const dl = $(id); if(!dl) return; dl.replaceChildren(); Array.from(new Set(vals.filter(Boolean))).sort().slice(0,500).forEach(v => { const o = document.createElement("option"); o.value = v; dl.append(o); }); };
+  fill("dlLoc", S.items.map(it => it.loc)); fill("dlKeeper", S.items.map(it => it.keeper));
 }
 const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; };
@@ -267,8 +285,11 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) 
 function statusOf(it){
   const sc = S.scans[keyOf(it.id)];
   if(!sc) return "todo";
-  if(sc.loc && it.loc && locKey(sc.loc) !== locKey(it.loc)) return "issue";
+  if(sc.relabel || sc.newLoc || sc.newKeeper) return "issue";
   return "done";
+}
+function changesOf(sc){
+  return sc ? [sc.relabel && "補貼紙", sc.newLoc && "所在地→"+sc.newLoc, sc.newKeeper && "保管人→"+sc.newKeeper].filter(Boolean) : [];
 }
 
 /* ---------- feedback ---------- */
@@ -286,68 +307,108 @@ function beep(kind){
   clearTimeout(beep._t); beep._t = setTimeout(() => cam.classList.remove("f-ok","f-bad","f-warn"), 900);
 }
 
-function showVerdict(kind, title, code, it, notes, actions){
-  const v = $("verdict"); v.className = "verdict "+kind; v.replaceChildren();
-  const h = el("div","v-head"); const m = el("span","v-mark", kind==="ok"?"✓":kind==="bad"?"✕":"!"); m.setAttribute("aria-hidden","true");
-  h.append(m, el("span",null,title)); v.append(h);
-  const chipRow = el("div"); chipRow.append(el("span","tagchip",code)); v.append(chipRow);
-  if(it){
-    const dl = el("dl","v-body");
-    [["名稱",it.name],["帳上地點",it.loc],["保管人",it.keeper],["使用部門",it.dept]].forEach(([k,val]) => { if(val){ dl.append(el("dt",null,k), el("dd",null,val)); } });
-    v.append(dl);
-  }
-  (notes||[]).forEach(n => v.append(el("p","v-note",n)));
-  if(actions && actions.length){ const row = el("div","v-actions"); actions.forEach(([label,fn]) => { const b = el("button",null,label); b.type="button"; b.onclick = fn; row.append(b); }); v.append(row); }
-  v.classList.remove("pop"); void v.offsetWidth; v.classList.add("pop"); setTimeout(()=>v.classList.remove("pop"),180);
+/* ---------- asset card: confirm, relabel, change location / keeper ---------- */
+let card = null;   // {kind:"item"|"extra", it, ik, code, draft, prev}
+const V = () => $("verdict");
+function idle(title, note, kind){
+  const v = V(); v.className = "verdict idle" + (kind ? " idle-"+kind : ""); v.replaceChildren(el("div","v-head",title));
+  if(note) v.append(el("p","v-note",note));
 }
+function pop(){ const v = V(); v.classList.remove("pop"); void v.offsetWidth; v.classList.add("pop"); setTimeout(()=>v.classList.remove("pop"),180); try{ v.scrollIntoView({block:"nearest", behavior:"smooth"}); }catch(e){} }
+function head(kind, title){
+  const h = el("div","v-head"), m = el("span","v-mark", kind==="ok"?"✓":kind==="bad"?"✕":"!"); m.setAttribute("aria-hidden","true");
+  h.append(m, el("span",null,title)); return h;
+}
+function btn(label, cls, fn){ const b = el("button", cls, label); b.type = "button"; b.addEventListener("click", fn); return b; }
+function closeCard(msg, kind){ card = null; $("cam").classList.remove("held"); idle(msg || "繼續掃描下一個", null, kind); }
 
-/* ---------- core check ---------- */
 function check(rawCode){
   const code = String(rawCode||"").trim();
   if(!code) return;
   const k = keyOf(code);
   let i = index.get(k), fuzzy = false;
   if(i === undefined){ const j = loose.get(looseOf(code)); if(j !== undefined){ i = j; fuzzy = true; } }
+  $("cam").classList.add("held");
+  if(i === undefined){ card = {kind:"extra", code, k}; beep("bad"); drawExtra(); return; }
+  const it = S.items[i], ik = keyOf(it.id), prev = S.scans[ik] || null;
+  const draft = prev ? {relabel:!!prev.relabel, newLoc:prev.newLoc||"", newKeeper:prev.newKeeper||"", openLoc:!!prev.newLoc, openKeeper:!!prev.newKeeper}
+                     : {relabel:false, newLoc:"", newKeeper:"", openLoc:false, openKeeper:false};
   const curLoc = (S.curLoc||"").trim();
-
-  if(i === undefined){
-    const exists = S.extras.find(x => keyOf(x.id) === k);
-    if(!exists){ S.extras.unshift({id:code, t:Date.now(), loc:curLoc}); lastAction = {type:"extra", k}; }
-    else lastAction = null;
-    save(); render();
-    beep("bad");
-    showVerdict("bad","ERP 帳上沒有這筆", code, null,
-      [exists ? "這個編號之前也掃過，已在帳外清單。" : "已記到「帳外」清單"+(curLoc?"（地點："+curLoc+"）":"")+"。請確認是否未入帳，或標籤貼錯。"],
-      lastAction ? [["撤銷這筆", undo]] : []);
-    return;
-  }
-
-  const it = S.items[i], ik = keyOf(it.id), prev = S.scans[ik];
-  const notes = [];
-  if(fuzzy) notes.push("讀到的是「"+code+"」，與帳上編號格式略有不同，已視為同一筆。");
-  if(prev){
-    beep("warn");
-    showVerdict("warn","重複：已經盤過", it.id, it, ["第一次在 "+hhmm(prev.t)+(prev.loc?"（"+prev.loc+"）":"")+" 盤到。"].concat(notes));
-    return;
-  }
-  S.scans[ik] = {t:Date.now(), loc:curLoc};
-  lastAction = {type:"scan", k:ik};
-  save(); render();
-  if(curLoc && it.loc && locKey(curLoc) !== locKey(it.loc)){
-    beep("warn");
-    showVerdict("warn","帳上有，但地點不同", it.id, it, ["現場地點：「"+curLoc+"」，ERP 記載：「"+it.loc+"」。已列入「異常」。"].concat(notes), [["撤銷這筆", undo]]);
-  } else {
-    beep("ok");
-    showVerdict("ok","帳上有，資料相符", it.id, it, notes, [["撤銷這筆", undo]]);
-  }
+  let locHint = "";
+  if(!prev && curLoc && it.loc && locKey(curLoc) !== locKey(it.loc)){ draft.newLoc = curLoc; draft.openLoc = true; locHint = "你填的盤點地點「"+curLoc+"」和帳上不同，已先帶入新所在地。地點沒變的話，按「變更所在地」取消。"; }
+  card = {kind:"item", it, ik, code, prev, draft, fuzzy, locHint};
+  beep(prev ? "warn" : "ok");
+  drawItem();
 }
-function undo(){
-  if(!lastAction) return;
-  if(lastAction.type==="scan") delete S.scans[lastAction.k];
-  if(lastAction.type==="extra") S.extras = S.extras.filter(x => keyOf(x.id) !== lastAction.k);
-  lastAction = null; save(); render();
-  recent.clear();
-  const v = $("verdict"); v.className="verdict idle"; v.replaceChildren(el("div","v-head","已撤銷上一筆"));
+
+function drawItem(){
+  const {it, prev, draft, fuzzy, code, locHint} = card, v = V();
+  v.className = "verdict " + (prev ? "warn" : "ok"); v.replaceChildren();
+  v.append(head(prev ? "warn" : "ok", prev ? "已經盤過（"+hhmm(prev.t)+"）" : "帳上有這筆"));
+  const chip = el("div"); chip.append(el("span","tagchip",it.id)); v.append(chip);
+  const dl = el("dl","v-body");
+  [["名稱",it.name],["所在地點",it.loc],["保管人",it.keeper],["使用部門",it.dept]].forEach(([k,val]) => { if(val) dl.append(el("dt",null,k), el("dd",null,val)); });
+  v.append(dl);
+  if(fuzzy) v.append(el("p","v-note","讀到的是「"+code+"」，與帳上編號格式略有不同，已視為同一筆。"));
+  if(locHint && draft.openLoc) v.append(el("p","v-note",locHint));
+
+  const acts = el("div","acts");
+  const tog = (label, on, fn) => { const b = btn(label, "act", fn); b.setAttribute("aria-pressed", on ? "true" : "false"); return b; };
+  acts.append(
+    tog("補貼紙", draft.relabel, () => { draft.relabel = !draft.relabel; drawItem(); }),
+    tog("變更所在地", draft.openLoc, () => { draft.openLoc = !draft.openLoc; if(!draft.openLoc) draft.newLoc = ""; card.locHint = ""; drawItem(); if(draft.openLoc) focusLater("edLoc"); }),
+    tog("變更保管人", draft.openKeeper, () => { draft.openKeeper = !draft.openKeeper; if(!draft.openKeeper) draft.newKeeper = ""; drawItem(); if(draft.openKeeper) focusLater("edKeeper"); })
+  );
+  v.append(acts);
+
+  const field = (id, label, val, list, key, ph) => {
+    const row = el("div","edit"), lb = el("label",null,label), inp = el("input");
+    lb.htmlFor = id; inp.id = id; inp.value = val; inp.setAttribute("list", list); inp.placeholder = ph; inp.autocomplete = "off";
+    inp.addEventListener("input", () => { draft[key] = inp.value; });
+    inp.addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); confirmItem(); } });
+    row.append(lb, inp); return row;
+  };
+  if(draft.openLoc) v.append(field("edLoc","新所在地",draft.newLoc,"dlLoc","newLoc","例如 12F 設計部"));
+  if(draft.openKeeper) v.append(field("edKeeper","新保管人",draft.newKeeper,"dlKeeper","newKeeper","輸入或選擇姓名"));
+
+  const row = el("div","v-main");
+  row.append(btn(prev ? "更新紀錄" : "盤點完成", "done-btn", confirmItem));
+  row.append(btn("取消", "ghost", () => closeCard("已取消，這筆沒有記錄")));
+  v.append(row);
+  if(prev) v.append(btn("取消這筆的盤點紀錄", "linkish", () => { delete S.scans[card.ik]; save(); render(); recent.set(card.ik, Date.now()); closeCard("已取消 "+card.it.id+" 的盤點紀錄"); }));
+  pop();
+}
+function focusLater(id){ setTimeout(() => { const e = $(id); if(e) e.focus(); }, 30); }
+
+function confirmItem(){
+  if(!card || card.kind !== "item") return;
+  const {it, ik, prev, draft} = card;
+  let newLoc = draft.openLoc ? draft.newLoc.trim() : "", newKeeper = draft.openKeeper ? draft.newKeeper.trim() : "";
+  if(newLoc && locKey(newLoc) === locKey(it.loc)) newLoc = "";
+  if(newKeeper && locKey(newKeeper) === locKey(it.keeper)) newKeeper = "";
+  S.scans[ik] = {t: prev ? prev.t : Date.now(), loc:(S.curLoc||"").trim(), relabel:draft.relabel, newLoc, newKeeper};
+  save(); render(); recent.set(ik, Date.now());
+  const changes = [draft.relabel && "補貼紙", newLoc && "所在地→"+newLoc, newKeeper && "保管人→"+newKeeper].filter(Boolean);
+  closeCard("✓ "+it.id+" 盤點完成", "ok");
+  if(changes.length) V().append(el("p","v-note","異動："+changes.join("、")));
+  beep("ok");
+}
+
+function drawExtra(){
+  const {code, k} = card, v = V(), exists = S.extras.find(x => keyOf(x.id) === k);
+  v.className = "verdict bad"; v.replaceChildren();
+  v.append(head("bad","ERP 帳上沒有這筆"));
+  const chip = el("div"); chip.append(el("span","tagchip",code)); v.append(chip);
+  v.append(el("p","v-note", exists ? "這個編號已在帳外清單（"+hhmm(exists.t)+" 記錄）。" : "請確認是否未入帳，或標籤貼錯、讀錯。"));
+  const row = el("div","v-main");
+  if(exists){
+    row.append(btn("關閉","done-btn", () => closeCard()));
+    row.append(btn("移除帳外紀錄","ghost", () => { S.extras = S.extras.filter(x => keyOf(x.id) !== k); save(); render(); recent.set(k, Date.now()); closeCard("已移除 "+code+" 的帳外紀錄"); }));
+  } else {
+    row.append(btn("記為帳外","done-btn", () => { S.extras.unshift({id:code, t:Date.now(), loc:(S.curLoc||"").trim()}); save(); render(); recent.set(k, Date.now()); closeCard("已將 "+code+" 記為帳外", "bad"); }));
+    row.append(btn("取消","ghost", () => closeCard("已取消，這筆沒有記錄")));
+  }
+  v.append(row); pop();
 }
 
 /* ---------- live camera scanning ---------- */
@@ -490,11 +551,11 @@ async function readFrame(){
 }
 async function loop(){
   if(!running) return;
-  if(!busy && Date.now() >= pauseUntil && video.readyState >= 2){
+  if(!busy && !card && Date.now() >= pauseUntil && video.readyState >= 2){
     busy = true;
     const code = await readFrame();
     busy = false;
-    if(code){
+    if(code && !card){
       const k = keyOf(code), now = Date.now(), last = recent.get(k);
       if(!last || now - last > 4000){
         check(code);
@@ -633,20 +694,26 @@ function render(){
   else list = groups[tab].map(it => {
     const sc = S.scans[keyOf(it.id)];
     const parts = [it.name, it.loc, it.keeper, it.dept].filter(Boolean);
-    if(tab==="issue") parts.push("現場："+(sc.loc||"—"));
     if(sc) parts.push(hhmm(sc.t));
-    return {id:it.id, meta:parts.join("・"), st: tab==="todo"?["none","未盤"]: tab==="issue"?["warn","地點不符"]:["ok","已盤"]};
+    const ch = changesOf(sc);
+    return {id:it.id, meta:parts.join("・"), extra: ch.join("、"), st: tab==="todo"?["none","未盤"]: tab==="issue"?["warn","有異動"]:["ok","已盤"]};
   });
   if(q) list = list.filter(r => (r.id+" "+r.meta).toUpperCase().includes(q));
   if(!list.length){
-    const msg = {todo: total ? "全部都盤到了" : "還沒有 ERP 清單，請到下方「ERP 清單與匯出」載入", issue:"沒有地點不符的資產", extra:"沒有帳外資產", done:"還沒有盤到任何資產"}[tab];
+    const msg = {todo: total ? "全部都盤到了" : "還沒有 ERP 清單，請到下方「ERP 清單與匯出」載入", issue:"沒有需要補貼紙或變更的資產", extra:"沒有帳外資產", done:"還沒有盤到任何資產"}[tab];
     ul.append(el("li","empty", q ? "找不到符合的項目" : msg)); return;
   }
-  list.slice(0,400).forEach(r => { const li = el("li"); li.append(el("span","id",r.id), el("span","st "+r.st[0],r.st[1]), el("span","meta",r.meta)); ul.append(li); });
+  list.slice(0,400).forEach(r => {
+    const li = el("li"), b = el("button","row"); b.type = "button"; b.dataset.id = r.id;
+    b.append(el("span","id",r.id), el("span","st "+r.st[0],r.st[1]), el("span","meta",r.meta));
+    if(r.extra) b.append(el("span","chg",r.extra));
+    li.append(b); ul.append(li);
+  });
   if(list.length>400) ul.append(el("li","empty","還有 "+(list.length-400)+" 筆，請用搜尋縮小範圍"));
 }
 $("tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if(!b) return; tab = b.dataset.tab; Array.from($("tabs").children).forEach(x => x.setAttribute("aria-selected", x===b?"true":"false")); render(); });
 $("filter").addEventListener("input", render);
+$("rows").addEventListener("click", e => { const b = e.target.closest("button.row"); if(!b) return; if(card) closeCard(); check(b.dataset.id); });
 
 /* ---------- ERP import (read locally, never uploaded) ---------- */
 let pending = null;
@@ -709,9 +776,9 @@ $("goSetup").addEventListener("click", () => { $("setup").open = true; $("setup"
 /* ---------- export ---------- */
 function resultRows(){
   const ts = t => { const d = new Date(t); return d.getFullYear()+"/"+(d.getMonth()+1)+"/"+d.getDate()+" "+hhmm(t); };
-  const out = [["固定資產","固定資產名稱","所在地點","財產保管人","使用部門","盤點結果","現場地點","盤點時間"]];
-  S.items.forEach(it => { const st = statusOf(it), sc = S.scans[keyOf(it.id)]; out.push([it.id,it.name,it.loc,it.keeper,it.dept||"", st==="todo"?"未盤到":st==="issue"?"地點不符":"相符", sc?sc.loc:"", sc?ts(sc.t):""]); });
-  S.extras.forEach(x => out.push([x.id,"","","","","帳外（ERP 無此筆）",x.loc,ts(x.t)]));
+  const out = [["固定資產","固定資產名稱","所在地點","財產保管人","使用部門","盤點結果","補貼紙","新所在地點","新財產保管人","盤點時間"]];
+  S.items.forEach(it => { const st = statusOf(it), sc = S.scans[keyOf(it.id)]; out.push([it.id,it.name,it.loc,it.keeper,it.dept||"", st==="todo"?"未盤到":st==="issue"?"已盤（有異動）":"已盤", sc&&sc.relabel?"是":"", sc?sc.newLoc||"":"", sc?sc.newKeeper||"":"", sc?ts(sc.t):""]); });
+  S.extras.forEach(x => out.push([x.id,"","","","","帳外（ERP 無此筆）","",x.loc||"","",ts(x.t)]));
   return out;
 }
 function resultCSV(){
@@ -735,7 +802,7 @@ $("copyBtn").addEventListener("click", () => {
 });
 $("resetBtn").addEventListener("click", () => { $("resetConfirm").hidden = false; });
 $("resetNo").addEventListener("click", () => { $("resetConfirm").hidden = true; });
-$("resetYes").addEventListener("click", () => { S.scans = {}; S.extras = []; lastAction = null; recent.clear(); save(); render(); $("resetConfirm").hidden = true; $("exportMsg").textContent = "盤點紀錄已清除。"; });
+$("resetYes").addEventListener("click", () => { S.scans = {}; S.extras = []; lastAction = null; recent.clear(); save(); render(); if(card) closeCard(); $("resetConfirm").hidden = true; $("exportMsg").textContent = "盤點紀錄已清除。"; });
 $("wipeBtn").addEventListener("click", () => { $("wipeConfirm").hidden = false; });
 $("wipeNo").addEventListener("click", () => { $("wipeConfirm").hidden = true; });
 $("wipeYes").addEventListener("click", () => {
