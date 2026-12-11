@@ -728,11 +728,27 @@ function guess(headers, words, avoid){
   for(const w of words){ const i = H.findIndex(h => h.includes(w) && ok(h)); if(i >= 0) return i; }
   return -1;
 }
-function fillSelect(sel, headers, idx, optional){
+function colLabel(i){ let n = i+1, s = ""; while(n > 0){ const m = (n-1) % 26; s = String.fromCharCode(65+m) + s; n = Math.floor((n-1)/26); } return s; }
+function fillSelect(sel, headers, idx, optional, sample){
   sel.replaceChildren();
   if(optional){ const o = el("option",null,"（不使用）"); o.value="-1"; sel.append(o); }
-  headers.forEach((h,i) => { const o = el("option",null, h || ("第 "+(i+1)+" 欄")); o.value=String(i); sel.append(o); });
+  for(let i=0; i<headers.length; i++){
+    const h = headers[i] || (colLabel(i)+" 欄");
+    const ex = sample && sample[i] ? String(sample[i]).trim().slice(0,18) : "";
+    const o = el("option",null, ex ? h+"｜例："+ex : h); o.value = String(i); sel.append(o);
+  }
   sel.value = String(idx);
+}
+const HEAD_WORDS = ["固定資產","資產","財產","編號","代號","名稱","品名","地點","位置","存放","保管","部門","日期","ASSET","NAME","LOCATION","DEPT"];
+function findHeaderRow(rows){
+  // ERP exports often start with a report title or print date; pick the row that looks most like column names.
+  let best = 0, bestScore = -1;
+  for(let r=0; r<Math.min(rows.length, 25); r++){
+    const cells = Array.from(rows[r] || [], c => String(c == null ? "" : c).trim().toUpperCase()).filter(Boolean);
+    const score = cells.filter(c => c.length <= 20 && HEAD_WORDS.some(w => c.includes(w))).length * 10 + Math.min(cells.length, 9);
+    if(cells.length >= 2 && score > bestScore){ best = r; bestScore = score; }
+  }
+  return best;
 }
 $("erpFile").addEventListener("change", async e => {
   const f = e.target.files && e.target.files[0]; e.target.value = "";
@@ -746,16 +762,20 @@ $("erpFile").addEventListener("change", async e => {
     const ws = wb.Sheets[wb.SheetNames[0]];
     const rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:false, defval:""}).filter(r => r.some(c => String(c).trim()!==""));
     if(rows.length < 2) throw new Error("這個檔案沒有資料列。請確認第一列是欄位名稱，下面是資產資料。");
-    const headers = rows[0].map(h => String(h).trim());
-    pending = {rows: rows.slice(1), headers, name:f.name};
+    const hr = findHeaderRow(rows);
+    const width = rows.reduce((m,r) => Math.max(m, r.length), 0);
+    const headers = Array.from({length:width}, (_,i) => String(rows[hr][i] == null ? "" : rows[hr][i]).trim());
+    const data = rows.slice(hr+1);
+    pending = {rows: data, headers, name:f.name, skipped: hr};
+    const sample = data.find(r => r.filter(c => String(c).trim()).length >= 2) || data[0] || [];
     let gi = guess(headers,["固定資產","資產編號","財產編號","資產代號","財產代號","固定資產編號","編號","代號","ASSET","NO","ID","CODE"],["名稱","日期","地點","部門","保管"]); if(gi<0) gi = 0;
-    fillSelect($("colId"), headers, gi, false);
-    fillSelect($("colName"), headers, guess(headers,["名稱","品名","NAME","DESC"]), true);
-    fillSelect($("colLoc"), headers, guess(headers,["地點","位置","存放","放置","LOCATION","LOC"]), true);
-    fillSelect($("colKeeper"), headers, guess(headers,["財產保管人","保管人","保管","使用人","KEEPER","CUSTODIAN","OWNER"]), true);
-    fillSelect($("colDept"), headers, guess(headers,["使用部門","部門","DEPT","DEPARTMENT"]), true);
+    fillSelect($("colId"), headers, gi, false, sample);
+    fillSelect($("colName"), headers, guess(headers,["名稱","品名","NAME","DESC"]), true, sample);
+    fillSelect($("colLoc"), headers, guess(headers,["地點","位置","存放","放置","LOCATION","LOC"]), true, sample);
+    fillSelect($("colKeeper"), headers, guess(headers,["財產保管人","保管人","保管","使用人","KEEPER","CUSTODIAN","OWNER"]), true, sample);
+    fillSelect($("colDept"), headers, guess(headers,["使用部門","部門","DEPT","DEPARTMENT"]), true, sample);
     $("mapBox").hidden = false;
-    msg.textContent = "「"+f.name+"」共 "+pending.rows.length+" 列。請確認下面的欄位對應，再按「使用這份清單」。";
+    msg.textContent = "「"+f.name+"」共 "+pending.rows.length+" 筆資料"+(hr ? "（已略過最上面 "+hr+" 列標題）" : "")+"。請確認下面的欄位對應，選項後面的「例」是第一筆資料，確認後按「使用這份清單」。";
   }catch(err){ msg.className="msg err"; msg.textContent = (err && err.message) || "無法讀取這個檔案，請改存成 .xlsx 或 .csv 再試。"; }
 });
 $("applyMap").addEventListener("click", () => {
